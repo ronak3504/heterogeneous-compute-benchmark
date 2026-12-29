@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compute Benchmark Inspector</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f5; --surface: #ffffff; --line: #e2e2e0; --grid: #ececea;
+  --text: #191919; --muted: #666666; --hover: #f1f1ef; --mark: #e8f0fb; --accent: #2370cd;
+  --cpu: #257de0; --naive: #f47230; --local: #00b894;
+  --h2d: #ee7fac; --kernel: #008a17; --d2h: #6a4ce2; --other: #c4c4c0;
+  --good: #0aac23; --bad: #dc3c3d; --warn: #fbb315;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111; --surface: #191919; --line: #333333; --grid: #282828;
+    --text: #efefef; --muted: #9c9c9c; --hover: #232323; --mark: #1b2a3d; --accent: #6aabf1;
+    --cpu: #338ced; --naive: #e76624; --local: #00a888;
+    --h2d: #e24d8b; --kernel: #0aac23; --d2h: #9887ef; --other: #5a5a58;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+header, main { max-width: 1240px; margin: 0 auto; padding: 16px 20px; }
+header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; padding-bottom: 0; }
+h1 { font-size: 20px; margin: 0; flex: 1 1 260px; }
+h2 { font-size: 15px; margin: 0; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+.head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 10px; }
+.head h2 { margin-right: auto; }
+label { color: var(--muted); font-size: 12px; display: inline-flex; flex-direction: column; gap: 2px; }
+select, button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; max-width: 100%; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: .6; cursor: default; }
+button[aria-pressed=true] { border-color: var(--accent); background: var(--mark); }
+button.primary { background: #2370cd; border-color: #2370cd; color: #fff; }
+button.primary:hover:not(:disabled) { background: #1b64be; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.muted { color: var(--muted); }
+.banner { border-left: 4px solid var(--warn); }
+.banner.error { border-left-color: var(--bad); white-space: pre-wrap; overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 20px; margin: 0; }
+dt { color: var(--muted); font-size: 12px; }
+dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+dd small { display: block; font-weight: 400; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th { font-size: 12px; font-weight: 500; color: var(--muted); }
+th.l, td.l { text-align: left; }
+tr.pick { cursor: pointer; }
+tr.pick:hover { background: var(--hover); }
+tr[aria-selected=true] { background: var(--mark); }
+svg { display: block; width: 100%; min-width: 440px; height: auto; }
+#phases, #scaling { overflow-x: auto; }
+svg text { fill: var(--muted); font-size: 12px; }
+svg text.v { fill: var(--text); }
+.bar { cursor: pointer; }
+.bar:hover .hit, .bar.on .hit { fill: var(--mark); }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 2px 10px #0003; z-index: 5; max-width: 300px; }
+#why ul { margin: 10px 0 0; padding-left: 18px; }
+#why li { margin-bottom: 6px; max-width: 90ch; }
+pre { margin: 0; max-height: 460px; overflow: auto; font: 12.5px/1.55 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 6px; padding: 8px 0; position: relative; }
+pre span { display: block; padding: 0 12px 0 0; width: max-content; min-width: 100%; }
+pre span::before { content: attr(data-n); display: inline-block; width: 44px; margin-right: 12px; text-align: right; color: var(--muted); user-select: none; }
+pre span.on { background: var(--mark); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Compute Benchmark Inspector</h1>
+  <label>Run <select id="run"></select></label>
+  <label>Compare with <select id="base"></select></label>
+  <form id="start" class="row" hidden>
+    <label>Workload <select id="s-workload"></select></label>
+    <label>Device <select id="s-device"></select></label>
+    <button class="primary">Run quick benchmark</button>
+  </form>
+</header>
+<main>
+  <section id="message" class="banner" role="status" hidden></section>
+  <div id="content" hidden>
+    <section><div class="head"><h2>Device and run</h2></div><dl id="summary"></dl></section>
+    <div class="row" id="tabs" role="group" aria-label="Workload" style="margin-bottom:16px"></div>
+    <div class="cols">
+      <section>
+        <div class="head"><h2>Where the time goes</h2><div class="legend" id="phase-legend"></div></div>
+        <div id="phases"></div>
+      </section>
+      <section>
+        <div class="head"><h2>Scaling</h2>
+          <select id="metric" aria-label="Metric"></select>
+        </div>
+        <div class="legend" id="scale-legend"></div>
+        <div id="scaling"></div>
+      </section>
+    </div>
+    <section id="why"></section>
+    <section id="diff" hidden></section>
+    <section><div class="head"><h2>All results</h2><span class="muted">Select a row to explain it</span></div>
+      <div class="scroll" id="table"></div></section>
+    <section><div class="head"><h2>Kernel source</h2><span class="muted" id="kernel-meta"></span>
+      <select id="program" aria-label="Kernel file"></select></div>
+      <pre id="source" tabindex="0"></pre>
+      <p class="muted" id="build-log"></p></section>
+  </div>
+</main>
+<div id="tip" hidden></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const NAMES = {matmul: "Matrix multiply", conv1d: "1D convolution", conv2d: "2D convolution", reduction: "Reduction"};
+const VARIANTS = {naive: "OpenCL naive", local: "OpenCL local memory"};
+const PHASES = [["h2d_ms", "Host to device", "--h2d"], ["kernel_ms", "Kernel", "--kernel"],
+                ["d2h_ms", "Device to host", "--d2h"], ["overhead_ms", "Overhead", "--other"]];
+const SERIES = {cpu: ["CPU reference", "--cpu"], naive: [VARIANTS.naive, "--naive"], local: [VARIANTS.local, "--local"]};
+const METRICS = {
+  gflops: ["Kernel throughput (GFLOP/s)", r => r.gflops, r => r.cpu_ref_gflops],
+  request_gbps: ["Requested memory traffic (GB/s)", r => r.request_gbps, null],
+  speedup_kernel: ["Speedup vs CPU, kernel only (x)", r => r.speedup_kernel, null],
+  speedup_total: ["Speedup vs CPU, with transfers (x)", r => r.speedup_total, null],
+};
+const state = {run: "", base: "", workload: "", size: 0, variant: "", metric: "gflops"};
+const cache = new Map();
+let runs = [], report = null, baseline = null, loadToken = 0;
+
+/* ---- helpers: all report text goes through text nodes, never innerHTML ---- */
+function node(ns, tag, attrs, kids) {
+  const e = ns ? document.createElementNS(ns, tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style") e.style.cssText = v;
+    else if (v !== undefined && v !== false) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(k => k !== null && k !== undefined));
+  return e;
+}
+const el = (tag, attrs, ...kids) => node(null, tag, attrs, kids);
+const svg = (tag, attrs, ...kids) => node("http://www.w3.org/2000/svg", tag, attrs, kids);
+const swatch = v => el("span", {class: "swatch", style: `background:var(${v})`});
+const legendItem = ([name, color]) => el("span", {}, swatch(color), name);
+
+function num(v, digits = 3) {
+  if (v === null || v === undefined) return "n/a";
+  if (v !== 0 && Math.abs(v) < 0.001) return v.toExponential(1);
+  if (Math.abs(v) >= 1000) return Math.round(v).toLocaleString("en-US");
+  return Number(v.toPrecision(digits)).toLocaleString("en-US", {maximumFractionDigits: 6});
+}
+const ms = v => num(v) + " ms";
+const pct = v => (v * 100).toFixed(v < 0.1 ? 1 : 0) + "%";
+function bytes(b) {
+  const u = ["B", "KiB", "MiB", "GiB"];
+  let i = 0;
+  while (b >= 1024 && i < 3) { b /= 1024; i++; }
+  return num(b) + " " + u[i];
+}
+const when = iso => new Date(iso).toLocaleString();
+const rowsOf = rep => rep.results.filter(r => r.workload === state.workload);
+const selected = () => rowsOf(report).find(r => r.size === state.size && r.variant === state.variant);
+
+function tip(event, lines) {
+  const t = $("tip");
+  if (!lines) { t.hidden = true; return; }
+  t.replaceChildren(...lines.map(l => el("div", {}, l)));
+  t.hidden = false;
+  const x = Math.min(event.clientX + 14, innerWidth - t.offsetWidth - 8);
+  const y = Math.min(event.clientY + 14, innerHeight - t.offsetHeight - 8);
+  t.style.left = Math.max(8, x) + "px";
+  t.style.top = Math.max(8, y) + "px";
+}
+function message(text, isError) {
+  $("message").hidden = !text;
+  $("message").className = "banner" + (isError ? " error" : "");
+  $("message").textContent = text || "";
+}
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+async function loadReport(id) {
+  if (!cache.has(id)) cache.set(id, await api("/api/runs/" + encodeURIComponent(id)));
+  return cache.get(id);
+}
+
+/* ---- views ---- */
+function drawSummary() {
+  const d = report.device, c = report.calibration, cfg = report.config;
+  const item = (k, v, small) => el("div", {}, el("dt", {}, k), el("dd", {}, v, small ? el("small", {}, small) : null));
+  const failed = report.results.filter(r => !r.passed).length;
+  $("summary").replaceChildren(
+    item("Device", d.name, `${d.type}, ${d.platform}`),
+    item("Compute units", String(d.compute_units), `${d.clock_mhz} MHz`),
+    item("Local memory", bytes(d.local_mem_bytes), d.local_mem_dedicated ? "Dedicated hardware" : "Ordinary RAM, not dedicated"),
+    item("Cache", bytes(d.global_cache_bytes), `${d.cache_line_bytes}-byte lines`),
+    item("Measured peak", num(c.peak_gflops) + " GFLOP/s", `${num(c.bandwidth_gbps)} GB/s memory bandwidth`),
+    item("Machine balance", num(c.balance_flop_per_byte) + " flop/byte", "Below this, memory is the nearer limit"),
+    item("Correctness", failed ? `✕ ${failed} of ${report.results.length} failed` : `✓ All ${report.results.length} passed`, "Against the CPU reference"),
+    item("Run", when(report.timestamp), `${cfg.reps} repetitions${cfg.quick ? ", quick sweep" : ""}`));
+}
+
+function drawTabs() {
+  const present = [...new Set(report.results.map(r => r.workload))];
+  $("tabs").replaceChildren(...present.map(w => el("button", {
+    type: "button", "aria-pressed": String(w === state.workload),
+    onclick: () => { state.workload = w; state.size = 0; render(); },
+  }, NAMES[w] || w)));
+}
+
+function pick(r) { state.size = r.size; state.variant = r.variant; render(); }
+
+function drawPhases() {
+  const rows = rowsOf(report), W = 560, left = 150, right = 80, step = 26, groupGap = 8;
+  const width = W - left - right;
+  let y = 4;
+  const parts = [];
+  rows.forEach((r, i) => {
+    if (i && rows[i - 1].size !== r.size) y += groupGap;
+    const sum = PHASES.reduce((s, [k]) => s + r[k], 0) || 1;
+    const lines = [`${r.size_label}, ${VARIANTS[r.variant]}`,
+      ...PHASES.map(([k, n]) => `${n}: ${ms(r[k])} (${pct(r[k] / sum)})`), `Total: ${ms(r.total_ms)}`];
+    const on = r.size === state.size && r.variant === state.variant;
+    const g = svg("g", {class: "bar" + (on ? " on" : ""), tabindex: 0, role: "button", "aria-label": lines.join(", "),
+      onclick: () => pick(r), onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(r); } },
+      onmousemove: e => tip(e, lines), onmouseleave: () => tip()},
+      svg("rect", {class: "hit", x: 0, y, width: W, height: step, fill: "transparent"}),
+      svg("text", {x: left - 10, y: y + 17, "text-anchor": "end"}, `${r.size_label} ${r.variant}`));
+    let x = left;
+    for (const [k, , color] of PHASES) {
+      const w = r[k] / sum * width;
+      if (w > 0.5) g.append(svg("rect", {x, y: y + 6, width: Math.max(0.5, w - 2), height: 14, style: `fill:var(${color})`}));
+      x += w;
+    }
+    g.append(svg("text", {class: "v", x: W - right + 8, y: y + 17}, ms(r.total_ms)));
+    parts.push(g);
+    y += step;
+  });
+  $("phase-legend").replaceChildren(...PHASES.map(([, n, c]) => legendItem([n, c])));
+  $("phases").replaceChildren(svg("svg", {viewBox: `0 0 ${W} ${y + 4}`, role: "group", "aria-label": "Share of total time per phase"}, ...parts));
+}
+
+function niceTicks(max) {
+  const raw = max / 4 || 1, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].find(s => s * mag >= raw) * mag;
+  return Array.from({length: Math.ceil(max / step - 1e-9) + 1}, (_, i) => i * step);
+}
+
+function drawScaling() {
+  const rows = rowsOf(report), sizes = [...new Set(rows.map(r => r.size))];
+  const [title, get, cpu] = METRICS[state.metric];
+  const at = (size, variant) => rows.find(r => r.size === size && r.variant === variant);
+  const series = Object.entries(SERIES).filter(([k]) => k !== "cpu" || cpu).map(([k, [name, color]]) => ({
+    name, color, values: sizes.map(s => { const r = at(s, k === "cpu" ? "naive" : k); return r ? (k === "cpu" ? cpu : get)(r) : null; }),
+  }));
+  const W = 560, H = 300, L = 52, R = 16, T = 14, B = 44, PAD = 36;
+  const ticks = niceTicks(Math.max(...series.flatMap(s => s.values), 1e-9)), top = ticks[ticks.length - 1];
+  const X = i => sizes.length === 1 ? (L + W - R) / 2 : L + PAD + i * (W - L - R - 2 * PAD) / (sizes.length - 1);
+  const Y = v => H - B - v / top * (H - B - T);
+  const root = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${title} by problem size; values are in the results table`});
+  for (const t of ticks) {
+    root.append(svg("line", {x1: L, x2: W - R, y1: Y(t), y2: Y(t), style: "stroke:var(--grid)"}),
+                svg("text", {x: L - 8, y: Y(t) + 4, "text-anchor": "end"}, num(t)));
+  }
+  sizes.forEach((s, i) => root.append(svg("text", {x: X(i), y: H - B + 18, "text-anchor": "middle"}, at(s, "naive").size_label)));
+  root.append(svg("text", {x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle"}, "Problem size"));
+  const cross = svg("line", {y1: T, y2: H - B, style: "stroke:var(--muted);visibility:hidden"});
+  root.append(cross);
+  for (const s of series) {
+    const pts = s.values.map((v, i) => `${X(i)},${Y(v)}`);
+    root.append(svg("polyline", {points: pts.join(" "), style: `fill:none;stroke:var(${s.color});stroke-width:2;stroke-linejoin:round`}));
+    s.values.forEach((v, i) => root.append(svg("circle", {cx: X(i), cy: Y(v), r: 4.5, style: `fill:var(${s.color});stroke:var(--surface);stroke-width:2`})));
+  }
+  const band = (W - L - R) / sizes.length;
+  sizes.forEach((s, i) => root.append(svg("rect", {x: X(i) - band / 2, y: T, width: band, height: H - B - T, fill: "transparent",
+    onmousemove: e => {
+      cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.style.visibility = "visible";
+      tip(e, [at(s, "naive").size_label, ...series.map(q => el("span", {}, swatch(q.color), `${q.name}: ${num(q.values[i])}`))]);
+    },
+    onmouseleave: () => { cross.style.visibility = "hidden"; tip(); }})));
+  $("scale-legend").replaceChildren(...series.map(s => legendItem([s.name, s.color])));
+  $("scaling").replaceChildren(root);
+}
+
+function drawWhy() {
+  const r = selected();
+  $("why").replaceChildren(
+    el("div", {class: "head"}, el("h2", {}, `Why ${NAMES[r.workload]} ${r.size_label} (${r.variant}) took ${ms(r.total_ms)}`),
+      el("span", {class: "muted"}, `${r.bound}, ${num(r.arithmetic_intensity)} flop/byte requested`)),
+    el("span", {class: "muted"}, "Rule-based reading of the measured numbers"),
+    el("ul", {}, ...r.explanation.map(t => el("li", {}, t))));
+}
+
+const cells = (tag, values, leftCount) => values.map((v, i) => el(tag, i < leftCount ? {class: "l"} : {}, v));
+
+function drawTable() {
+  const head = ["Size", "Variant", "Limit", "Group", "To device", "Kernel", "To host", "Total", "CPU", "GFLOP/s", "GB/s", "Kernel speedup", "Total speedup", "Max abs error", "Max rel error", "Check"];
+  const body = rowsOf(report).map(r => el("tr", {class: "pick", tabindex: 0,
+    "aria-selected": String(r.size === state.size && r.variant === state.variant),
+    onclick: () => pick(r), onkeydown: e => { if (e.key === "Enter") pick(r); }},
+    ...cells("td", [r.size_label, r.variant, r.bound, r.work_group, ms(r.h2d_ms), ms(r.kernel_ms), ms(r.d2h_ms), ms(r.total_ms), ms(r.cpu_ref_ms),
+      num(r.gflops), num(r.request_gbps), num(r.speedup_kernel) + "x", num(r.speedup_total) + "x",
+      num(r.max_abs_error, 2), num(r.max_rel_error, 2), r.passed ? "✓ pass" : "✕ fail"], 4)));
+  $("table").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...cells("th", head, 4))), el("tbody", {}, ...body)));
+}
+
+function drawDiff() {
+  $("diff").hidden = !baseline;
+  if (!baseline) return;
+  // A change counts only when the two runs' min-max ranges do not overlap.
+  const verdict = (r, b, k) => {
+    const change = b[k + "_ms"] > 0 ? r[k + "_ms"] / b[k + "_ms"] - 1 : 0;
+    const overlap = r[k + "_min_ms"] <= b[k + "_max_ms"] && b[k + "_min_ms"] <= r[k + "_max_ms"];
+    const text = (change > 0 ? "+" : "") + (change * 100).toFixed(1) + "%";
+    if (overlap) return el("span", {class: "muted"}, `${text}, within noise`);
+    return el("span", {}, el("span", {class: "swatch", style: `background:var(${change < 0 ? "--good" : "--bad"})`}),
+      `${text} ${change < 0 ? "▼ faster" : "▲ slower"}`);
+  };
+  const pairs = rowsOf(report).map(r => [r, rowsOf(baseline).find(b => b.size === r.size && b.variant === r.variant)]).filter(p => p[1]);
+  const changed = Object.keys(report.config).filter(k => report.config[k] !== baseline.config[k])
+    .map(k => `${k.replaceAll("_", " ")} ${baseline.config[k]} → ${report.config[k]}`);
+  if (report.device.name !== baseline.device.name) changed.unshift(`device ${baseline.device.name} → ${report.device.name}`);
+  $("diff").replaceChildren(
+    el("div", {class: "head"}, el("h2", {}, "Change since the compared run"), el("span", {class: "muted"}, when(baseline.timestamp))),
+    el("p", {class: "muted"}, changed.length ? "Settings that differ: " + changed.join("; ") : "Same device and settings."),
+    pairs.length ? el("div", {class: "scroll"}, el("table", {},
+      el("thead", {}, el("tr", {}, ...cells("th", ["Size", "Variant", "Kernel before", "Kernel now", "Kernel change", "Total before", "Total now", "Total change"], 2))),
+      el("tbody", {}, ...pairs.map(([r, b]) => el("tr", {}, ...cells("td", [r.size_label, r.variant,
+        ms(b.kernel_ms), ms(r.kernel_ms), verdict(r, b, "kernel"), ms(b.total_ms), ms(r.total_ms), verdict(r, b, "total")], 2))))))
+      : el("p", {}, "The compared run has no matching sizes for this workload."));
+}
+
+function drawKernel(index) {
+  const r = selected(), programs = report.programs;
+  if (index === undefined) {
+    const same = programs.map((p, i) => [p, i]).filter(([p]) => p.file === r.kernel_file);
+    const tiled = same.find(([p]) => p.build_options.includes("-DTILE") === (r.kernel_name === "matmul_tiled"));
+    index = (tiled || same[0])[1];
+  }
+  $("program").replaceChildren(...programs.map((p, i) => el("option", {value: i}, `${p.file} (${p.build_options})`)));
+  $("program").value = index;
+  const p = programs[index], lines = p.source.replace(/\n$/, "").split("\n");
+  // Highlight the selected kernel: from its __kernel line to the closing brace.
+  let from = -1, to = -1;
+  if (p.file === r.kernel_file) {
+    const at = lines.findIndex(l => !l.startsWith("//") && l.includes(r.kernel_name + "("));
+    if (at >= 0) {
+      from = lines[at].includes("__kernel") ? at : at - 1;
+      to = lines.findIndex((l, i) => i > at && l === "}");
+    }
+  }
+  $("source").replaceChildren(...lines.map((l, i) => el("span", {"data-n": i + 1, class: i >= from && i <= to && from >= 0 ? "on" : undefined}, l || " ")));
+  $("source").scrollTop = from > 0 ? $("source").children[from].offsetTop - 40 : 0;
+  $("kernel-meta").textContent = from >= 0 ? `${r.kernel_name}, highlighted` : "";
+  $("build-log").textContent = p.build_log ? "Build log: " + p.build_log : "Built without compiler messages.";
+}
+
+function render() {
+  const rows0 = report.results;
+  if (!rows0.some(r => r.workload === state.workload)) { state.workload = rows0[0].workload; state.size = 0; }
+  if (!selected()) {
+    const rows = rowsOf(report), last = rows[rows.length - 1];
+    state.size = last.size; state.variant = last.variant;
+  }
+  $("content").hidden = false;  // before drawing: the source view needs layout to scroll
+  drawSummary(); drawTabs(); drawPhases(); drawScaling(); drawWhy(); drawDiff(); drawTable(); drawKernel();
+  history.replaceState(null, "", "#" + new URLSearchParams(state));
+}
+
+/* ---- data flow ---- */
+async function show() {
+  const token = ++loadToken;
+  try {
+    const [r, b] = await Promise.all([loadReport(state.run), state.base ? loadReport(state.base) : null]);
+    if (token !== loadToken) return;  // a newer selection won
+    report = r; baseline = b;
+    message(r.note ? "Note: " + r.note : "");
+    render();
+  } catch (e) { if (token === loadToken) message("Could not load the run: " + e.message, true); }
+}
+async function refresh(preferred) {
+  runs = await api("/api/runs");
+  const has = id => runs.some(r => r.id === id);
+  if (preferred) state.run = preferred;
+  if (!has(state.run)) state.run = runs.length ? runs[0].id : "";
+  if (!has(state.base) || state.base === state.run) state.base = "";
+  const label = r => `${when(r.timestamp)}, ${r.workloads.length === 4 ? "all" : r.workloads.join(", ")} (${r.points})${r.all_passed ? "" : " ✕"}`;
+  $("run").replaceChildren(...runs.map(r => el("option", {value: r.id}, label(r))));
+  $("run").value = state.run;
+  fillBase();
+  if (!runs.length) { message("No saved runs yet. Run ./build/hcbench --quick, or start one from this page if enabled, then reload."); return; }
+  await show();
+}
+function fillBase() {
+  $("base").replaceChildren(el("option", {value: ""}, "None"),
+    ...[...$("run").options].filter(o => o.value !== state.run).map(o => el("option", {value: o.value}, o.textContent)));
+  $("base").value = state.base;
+}
+
+$("run").onchange = e => { state.run = e.target.value; if (state.base === state.run) state.base = ""; fillBase(); show(); };
+$("base").onchange = e => { state.base = e.target.value; show(); };
+$("metric").onchange = e => { state.metric = e.target.value; render(); };
+$("program").onchange = e => drawKernel(Number(e.target.value));
+$("start").onsubmit = async e => {
+  e.preventDefault();
+  const button = e.target.querySelector("button"), previous = state.run;
+  button.disabled = true; button.textContent = "Running…";
+  try {
+    const done = await api("/api/run", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({workload: $("s-workload").value, device: $("s-device").value})});
+    state.base = previous;
+    await refresh(done.id);
+  } catch (err) { message("Benchmark did not finish: " + err.message, true); }
+  finally { button.disabled = false; button.textContent = "Run quick benchmark"; }
+};
+
+(async () => {
+  for (const [k, v] of new URLSearchParams(location.hash.slice(1))) {
+    if (k in state) state[k] = k === "size" ? Number(v) : v;
+  }
+  if (!Object.hasOwn(METRICS, state.metric)) state.metric = "gflops";
+  $("metric").replaceChildren(...Object.entries(METRICS).map(([k, [n]]) => el("option", {value: k}, n)));
+  $("metric").value = state.metric;
+  try {
+    const cfg = await api("/api/config");
+    $("s-workload").replaceChildren(...cfg.workloads.map(w => el("option", {value: w}, NAMES[w] || "All")));
+    $("s-device").replaceChildren(...cfg.devices.map(d => el("option", {value: d}, d)));
+    $("start").hidden = !cfg.allow_run;
+    await refresh();
+  } catch (e) { message("Could not reach the server: " + e.message, true); }
+})();
+</script>
+</body>
+</html>

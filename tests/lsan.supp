@@ -1,0 +1,3 @@
+leak:libpocl
+leak:libLLVM
+leak:libOpenCL
